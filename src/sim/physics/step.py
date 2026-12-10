@@ -8,18 +8,19 @@ from jaxtyping import Array, Float
 
 # NOTATION:
 # frames:
-# W: inertial world frame
-# B: NED body frame
-# two letters show a mapping, R_WB: a rotation matrix mapping W -> B
+# i: inertial world frame
+# b: body frame
+# two letters show a mapping, R_ib: a rotation matrix mapping i -> b 
+# these are ripped from small unmanned aircraft
 
 
 class State(eqx.Module):
     """Physical kinematic state of the plane"""
 
-    pos_W: Float[Array, "*batch 3"]  # [x, y, z]
-    v_B: Float[Array, "*batch 3"]  # [u, v, w]
-    q_WB: Float[Array, "*batch 4"]  # [qw, qx, qy, qz]
-    w_B: Float[Array, "*batch 3"]  # [p, q, r]
+    p_i: Float[Array, "*batch 3"]  # [p_n, p_e, p_d]
+    v_b: Float[Array, "*batch 3"]  # [u, v, w]
+    q_ib: Float[Array, "*batch 4"] # [q0, qx, qy, qz]
+    w_b: Float[Array, "*batch 3"]  # [p, q, r]
 
 
 # TODO:
@@ -52,3 +53,6 @@ def rk4(f, t: float, y: float, h: float):
     k3 = f(t + h / 2, y + k2 * h / 2)
     k4 = f(t + h, y + h * k3)
     return y + (h / 6) * (k1 + 2 * k2 + 2 * k3 + k4)
+
+# def step(state: State, t: float) -> State:
+#     return state;
