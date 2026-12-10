@@ -20,10 +20,10 @@ from .quaternion import *
 class State(eqx.Module):
     """Physical kinematic state of the plane"""
 
-    p_i: Float[Array, "*batch 3"]  # [p_n, p_e, p_d]
-    v_b: Float[Array, "*batch 3"]  # [u, v, w]
-    w_b: Float[Array, "*batch 3"]  # [p, q, r]
-    e_bi: Float[Array, "*batch 4"] # [e0, ex, ey, ez]
+    p_i: Float[Array, 3]  # [p_n, p_e, p_d]
+    v_b: Float[Array, 3]  # [u, v, w]
+    w_b: Float[Array, 3]  # [p, q, r]
+    e_bi: Float[Array, 4] # [e0, ex, ey, ez]
 
     def __init__(self, p, v, w, e):
         self.p_i = p
@@ -41,7 +41,7 @@ class State(eqx.Module):
 # for this, I will keep it simplistic
 class Properties(eqx.Module):
     # scalar value
-    mass: Float[Array, "*batch"]
+    mass: Float
 
     # inertia matrix,
     # [
@@ -49,18 +49,18 @@ class Properties(eqx.Module):
     #   [Jyx, Jy,  Jyz],
     #   [Jzx, Jzy, Jz ],
     # ]
-    J_b: Float[Array, "*batch 3 3"]
+    J_b: Float[Array, 3, 3]
     # TODO: this is easily computable off of J, perhaps provide a helper to do so
-    J_b_inv: Float[Array, "*batch 3 3"]
+    J_b_inv: Float[Array, 3, 3]
 
-    f_b: Float[Array, "*batch 3"] # [fx, fy, fz]
-    m_b: Float[Array, "*batch 3"] # [L, M, N]
+    f_b: Float[Array, 3] # [fx, fy, fz]
+    m_b: Float[Array, 3] # [L, M, N]
 
 
 # typical value of h range from 0.01 to 0.05.
 # this should be tested by repeatedly halving the value of h until the amount that the previous error decreases by is negligible
 @jax.jit
-def rk4(f, t: float, y: Float[Array, "*batch n"], dt: float):
+def rk4(f, t: float, y: Array, dt: float):
     """Estimate y_{n+1} given initial state (t_n, y_n) and step size h > 0, where y' = f(t, y)."""
     k1 = f(t, y)
     k2 = f(t + dt/2, y + k1 * dt/2)
@@ -79,20 +79,20 @@ def derivatives(state: State, prop: Properties):
     wdot = prop.J_b_inv @ (prop.m_b - jnp.cross(state.w_b, prop.J_b @ state.w_b))
 
     [p, q, r] = state.w_b
-
-    # (*batch, 4, 4)
-    omega = jnp.stack([
-        jnp.stack([0, -p, -q, -r], axis=-1),
-        jnp.stack([p, 0, r, -q], axis=-1),
-        jnp.stack([q, -r, 0, p], axis=-1),
-        jnp.stack([r, q, -p, 0], axis=-1)
-    ], axis=-2)
+    omega = jnp.array([
+        jnp.array([0, -p, -q, -r]),
+        jnp.array([p, 0, r, -q]),
+        jnp.array([q, -r, 0, p]),
+        jnp.array([r, q, -p, 0])
+    ])
 
     # edot = 1/2 Omega(w) * e
     edot = 0.5 * omega @ state.e_bi
 
     # xdot = R_b->i(e) * v
-    xdot = quat_to_dcm(state.e_bi) @ state.v_b
+    pdot = quat_to_dcm(state.e_bi) @ state.v_b
+
+    return State(pdot, vdot, wdot, edot)
 
 
 def step(state: State, t: float) -> State:

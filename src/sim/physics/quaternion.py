@@ -4,7 +4,7 @@ import jax.numpy as jnp
 from jaxtyping import Array, Float
 
 @jax.jit
-def quat_to_dcm(e: Float[Array, "*batch 4"]) -> Float[Array, "*batch 3 3"]:
+def quat_to_dcm(e: Float[Array, 4]) -> Float[Array, 3, 3]:
     e0 = e[0]
     ex = e[1]
     ey = e[2]
@@ -20,7 +20,7 @@ def quat_to_dcm(e: Float[Array, "*batch 4"]) -> Float[Array, "*batch 3 3"]:
 
 
 @jax.jit
-def quat_to_euler(e: Float[Array, "*batch 4"]) -> Float[Array, "*batch 3"]:
+def quat_to_euler(e: Float[Array, 4]) -> Float[Array, 3]:
     e0 = e[0]
     ex = e[1]
     ey = e[2]
@@ -33,6 +33,6 @@ def quat_to_euler(e: Float[Array, "*batch 4"]) -> Float[Array, "*batch 3"]:
     ], axis=-1)
 
 @jax.jit
-def normalize(e: Float[Array, "*batch 4"]) -> Float[Array, "*batch 4"]:
+def normalize(e: Float[Array, 4]) -> Float[Array, 4]:
     magnitude = math.sqrt(e[0]**2 + e[1]**2 + e[2]**2 + e[3]**2)
     return e / magnitude
