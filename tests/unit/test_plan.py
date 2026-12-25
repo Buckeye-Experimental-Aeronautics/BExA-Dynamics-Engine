@@ -5,23 +5,31 @@ import pytest
 from sim import Sim, State, StateDeriv, Wrench, block
 
 
-class AeroOut(NamedTuple):
+class RhoOut(NamedTuple):
+    rho: object
+
+
+class AeroForceOut(NamedTuple):
     f_a: object
 
 
-@block(out="rho")
-def atmosphere(p_i) -> object:
-    return p_i
+class AeroMomentOut(NamedTuple):
+    m_a: object
 
 
 @block
-def aero_force(v_b, w_b, rho) -> AeroOut:
-    return AeroOut(f_a=rho)
+def atmosphere(p_i) -> RhoOut:
+    return RhoOut(rho=p_i)
 
 
-@block(out="m_a")
-def aero_moment(v_b, w_b, rho) -> object:
-    return rho
+@block
+def aero_force(v_b, w_b, rho) -> AeroForceOut:
+    return AeroForceOut(f_a=rho)
+
+
+@block
+def aero_moment(v_b, w_b, rho) -> AeroMomentOut:
+    return AeroMomentOut(m_a=rho)
 
 
 @block
@@ -76,55 +84,57 @@ def test_plan_builds_layers_and_edges():
 
 
 def test_plan_missing_signal():
-    @block(out="y")
+    @block
     def lone(x) -> object:
         return x
 
     plan = Sim(State, [lone]).plan()
     assert not plan.valid
-    assert [(i.level, i.code) for i in plan.errors] == [
-        ("error", "missing_signal"),
+    assert [(i.level, i.blocks, i.signals) for i in plan.errors] == [
+        ("error", ("lone",), ("x",)),
     ]
+    assert "no block produces it" in plan.errors[0].message
 
 
 def test_plan_cycle():
-    @block(out="a")
-    def block_a(b) -> object:
+    @block
+    def a(b) -> object:
         return b
 
-    @block(out="b")
-    def block_b(a) -> object:
+    @block
+    def b(a) -> object:
         return a
 
-    plan = Sim(State, [block_a, block_b]).plan()
+    plan = Sim(State, [a, b]).plan()
     assert not plan.valid
-    assert any(i.code == "cycle" for i in plan.errors)
+    assert any("Cycle" in i.message for i in plan.errors)
     assert all(n.layer == -1 for n in plan.blocks)
 
 
-def test_plan_mixed_tick_rates_warning():
-    @block(out="x", hz=50)
-    def slow_source(p_i) -> object:
-        return p_i
-
-    @block(out="z")
-    def fast_reader(x) -> object:
-        return x
-
-    plan = Sim(State, [slow_source, fast_reader], dt=0.01).plan()
-    slow = next(n for n in plan.blocks if n.name == "slow_source")
-    assert slow.every == 2
-    assert any(i.code == "mixed_tick_rates" for i in plan.warnings)
-
-
 def test_duplicate_block_names_raise():
-    @block(name="dup", out="a")
-    def one(p_i) -> object:
+    @block
+    def dup(p_i) -> object:
         return p_i
 
-    @block(name="dup", out="b")
-    def two(p_i) -> object:
+    def dup_alias(p_i) -> object:
         return p_i
+
+    dup_alias.__name__ = "dup"
+    dup_alias = block(dup_alias)
 
     with pytest.raises(ValueError):
-        Sim(State, [one, two]).plan()
+        Sim(State, [dup, dup_alias]).plan()
+
+
+def test_block_decorator_is_function_only():
+    class NotAFunction:
+        pass
+
+    with pytest.raises(TypeError):
+        block(NotAFunction)
+
+    def unannotated(x):
+        return x
+
+    with pytest.raises(TypeError):
+        block(unannotated)

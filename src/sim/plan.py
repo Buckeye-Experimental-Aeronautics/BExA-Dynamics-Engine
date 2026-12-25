@@ -1,14 +1,13 @@
 """Build the validated, layered dependency graph for a simulation.
 
-``build_plan`` scans decorated blocks, infers edges from signal names, assigns
-each block to a topological layer, and collects preflight issues. Blocks that
-produce a field matching the persistent State schema are treated as next-tick
-state updates rather than same-tick signals.
+``build_plan`` scans decorated function blocks, infers edges from signal names,
+assigns each block to a topological layer, and collects preflight issues.
+Blocks that produce a field matching the persistent State schema are treated as
+next-tick state updates rather than same-tick signals.
 """
 
 from __future__ import annotations
 
-from collections import defaultdict
 from dataclasses import dataclass
 from typing import Any, Iterable, Literal
 
@@ -24,12 +23,6 @@ class PlanNode:
     reads: tuple[str, ...]
     outputs: tuple[str, ...]
     updates: tuple[str, ...] = ()
-    hz: float | None = None
-    every: int = 1
-
-    @property
-    def is_update(self) -> bool:
-        return bool(self.updates)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -38,8 +31,6 @@ class PlanNode:
             "reads": list(self.reads),
             "outputs": list(self.outputs),
             "updates": list(self.updates),
-            "hz": self.hz,
-            "every": self.every,
         }
 
 
@@ -60,7 +51,6 @@ class PlanIssue:
     """A preflight error or warning."""
 
     level: Literal["error", "warning"]
-    code: str
     message: str
     blocks: tuple[str, ...] = ()
     signals: tuple[str, ...] = ()
@@ -68,7 +58,6 @@ class PlanIssue:
     def to_dict(self) -> dict[str, Any]:
         return {
             "level": self.level,
-            "code": self.code,
             "message": self.message,
             "blocks": list(self.blocks),
             "signals": list(self.signals),
@@ -126,8 +115,6 @@ class _Prepared:
     reads: tuple[str, ...]
     outputs: tuple[str, ...]  # transient, same-tick signals
     updates: tuple[str, ...]  # persistent state fields
-    hz: float | None
-    every: int
 
 
 def _state_schema(state: Any) -> tuple[type | None, tuple[str, ...]]:
@@ -150,53 +137,6 @@ def _block_spec(block_obj: Any):
             f"Block {block_obj!r} has no __block_spec__. Decorate it with @block."
         )
     return spec
-
-
-def _every_for_hz(
-    hz: float | None,
-    dt: float | None,
-    block_name: str,
-    issues: list[PlanIssue],
-) -> int:
-    if hz is None:
-        return 1
-    if dt is None:
-        issues.append(
-            PlanIssue(
-                "warning",
-                "hz_without_dt",
-                f"Block '{block_name}' sets hz={hz:g} but the simulation has no dt; "
-                "treating it as every-tick.",
-                blocks=(block_name,),
-            )
-        )
-        return 1
-    if dt <= 0:
-        raise ValueError(f"Simulation dt must be positive, got {dt!r}")
-    ratio = 1.0 / (hz * dt)
-    nearest = round(ratio)
-    if nearest < 1:
-        issues.append(
-            PlanIssue(
-                "error",
-                "hz_too_fast",
-                f"Block '{block_name}' sets hz={hz:g}, which is faster than the "
-                f"{1.0 / dt:g} Hz tick rate.",
-                blocks=(block_name,),
-            )
-        )
-        return 1
-    if abs(ratio - nearest) > 1e-9:
-        issues.append(
-            PlanIssue(
-                "warning",
-                "hz_not_aligned",
-                f"Block '{block_name}' sets hz={hz:g}, which does not divide the "
-                f"{1.0 / dt:g} Hz tick rate evenly; using every {nearest} ticks.",
-                blocks=(block_name,),
-            )
-        )
-    return int(nearest)
 
 
 def build_plan(
@@ -224,14 +164,13 @@ def build_plan(
         block_name = spec.name
         if block_name in by_name:
             raise ValueError(
-                f"Duplicate block name {block_name!r}. Use @block(name=...) to "
-                "give blocks distinct names."
+                f"Duplicate block name {block_name!r}. Function block names "
+                "must be unique within a simulation."
             )
 
         raw_outputs = tuple(spec.outputs)
         updates = tuple(sig for sig in raw_outputs if sig in state_set)
         outputs = tuple(sig for sig in raw_outputs if sig not in state_set)
-        every = _every_for_hz(spec.hz, dt, block_name, issues)
 
         entry = _Prepared(
             name=block_name,
@@ -239,8 +178,6 @@ def build_plan(
             reads=tuple(spec.reads),
             outputs=outputs,
             updates=updates,
-            hz=spec.hz,
-            every=every,
         )
         prepared.append(entry)
         by_name[block_name] = entry
@@ -256,7 +193,6 @@ def build_plan(
                 issues.append(
                     PlanIssue(
                         "error",
-                        "multiple_producers",
                         f"Signal '{sig}' is written by both '{first}' and '{entry.name}'.",
                         blocks=(first, entry.name),
                         signals=(sig,),
@@ -270,7 +206,6 @@ def build_plan(
                 issues.append(
                     PlanIssue(
                         "error",
-                        "multiple_producers",
                         f"State field '{sig}' is updated by both '{first}' and '{entry.name}'.",
                         blocks=(first, entry.name),
                         signals=(sig,),
@@ -281,7 +216,6 @@ def build_plan(
 
     # Same-tick signal edges; State fields are always available at tick start.
     edges: list[PlanEdge] = []
-    pair_signals: dict[tuple[str, str], list[str]] = defaultdict(list)
     for entry in prepared:
         for sig in entry.reads:
             if sig in state_set:
@@ -291,27 +225,14 @@ def build_plan(
                 issues.append(
                     PlanIssue(
                         "error",
-                        "missing_signal",
                         f"Block '{entry.name}' reads '{sig}', but no block produces it "
                         "and it is not a State field.",
                         blocks=(entry.name,),
                         signals=(sig,),
                     )
                 )
-            elif source == entry.name:
-                issues.append(
-                    PlanIssue(
-                        "error",
-                        "self_dependency",
-                        f"Block '{entry.name}' reads its own output '{sig}'.",
-                        blocks=(entry.name,),
-                        signals=(sig,),
-                    )
-                )
             else:
-                edge = PlanEdge(source, entry.name, sig)
-                edges.append(edge)
-                pair_signals[(source, entry.name)].append(sig)
+                edges.append(PlanEdge(source, entry.name, sig))
 
     # Warnings for outputs nobody consumes.
     consumed = {edge.signal for edge in edges}
@@ -321,43 +242,17 @@ def build_plan(
                 issues.append(
                     PlanIssue(
                         "warning",
-                        "unread_output",
                         f"Block '{entry.name}' produces '{sig}' but no block reads it.",
                         blocks=(entry.name,),
                         signals=(sig,),
                     )
                 )
 
-    # Warnings for slower producers feeding every-tick consumers.
-    for (source, target), signals in pair_signals.items():
-        src = by_name[source]
-        dst = by_name[target]
-        if src.every > dst.every:
-            signal_text = ", ".join(signals)
-            source_rate = (
-                f"{src.hz:g} Hz ({src.every} ticks)"
-                if src.hz is not None
-                else f"every {src.every} ticks"
-            )
-            target_rate = "every tick" if dst.every == 1 else f"every {dst.every} ticks"
-            issues.append(
-                PlanIssue(
-                    "warning",
-                    "mixed_tick_rates",
-                    f"Mixed tick rates: '{source}' runs at {source_rate} while "
-                    f"'{target}' runs {target_rate}; '{target}' reuses the last "
-                    f"{signal_text} on skipped ticks.",
-                    blocks=(source, target),
-                    signals=tuple(signals),
-                )
-            )
-
     # Kahn topological layers, with declaration order as deterministic tie-break.
     names = declaration_order
     incoming: dict[str, set[str]] = {n: set() for n in names}
     for edge in edges:
-        if edge.source != edge.target:
-            incoming[edge.target].add(edge.source)
+        incoming[edge.target].add(edge.source)
 
     remaining = set(names)
     processed: set[str] = set()
@@ -380,7 +275,6 @@ def build_plan(
         issues.append(
             PlanIssue(
                 "error",
-                "cycle",
                 f"Cycle detected among blocks: {', '.join(cycle_names)}.",
                 blocks=tuple(cycle_names),
             )
@@ -403,8 +297,6 @@ def build_plan(
             reads=entry.reads,
             outputs=entry.outputs,
             updates=entry.updates,
-            hz=entry.hz,
-            every=entry.every,
         )
         for entry in order
     )
