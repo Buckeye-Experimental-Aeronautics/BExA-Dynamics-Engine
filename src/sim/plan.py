@@ -11,6 +11,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Iterable, Literal
 
+from .blocks.types import derivative_field
+
 __all__ = ["Plan", "PlanNode", "PlanEdge", "PlanIssue", "build_plan"]
 
 
@@ -72,6 +74,7 @@ class Plan:
     blocks: tuple[PlanNode, ...]
     edges: tuple[PlanEdge, ...]
     issues: tuple[PlanIssue, ...] = ()
+    external: tuple[str, ...] = ()
     dt: float | None = None
     ticks: int | None = None
 
@@ -100,6 +103,7 @@ class Plan:
                 "errors": len(self.errors),
             },
             "stateFields": list(self.state_fields),
+            "external": list(self.external),
             "blocks": [node.to_dict() for node in self.blocks],
             "edges": [edge.to_dict() for edge in self.edges],
             "issues": [issue.to_dict() for issue in self.issues],
@@ -140,6 +144,7 @@ def build_plan(
     blocks: Iterable[Any],
     *,
     state: Any,
+    external: Iterable[str] = (),
     dt: float | None = 0.01,
     ticks: int | None = 100,
     name: str = "simulation",
@@ -147,7 +152,9 @@ def build_plan(
     """Scan blocks and return a layered, validated execution plan."""
     state_type, state_fields = _state_schema(state)
     state_set = set(state_fields)
-    derivative_fields = tuple(f"d{field}" for field in state_fields)
+    derivative_fields = tuple(derivative_field(field) for field in state_fields)
+    external_names = tuple(sorted(set(external)))
+    external_set = set(external_names)
 
     if dt is not None and dt <= 0:
         raise ValueError(f"Simulation dt must be positive, got {dt!r}")
@@ -227,11 +234,13 @@ def build_plan(
                 continue
             source = transient_producer.get(sig)
             if source is None:
+                if sig in external_set:
+                    continue
                 issues.append(
                     PlanIssue(
                         "error",
                         f"Block '{entry.name}' reads '{sig}', but no block produces it "
-                        "and it is not a State field.",
+                        "and it is not a State field or parameter.",
                         blocks=(entry.name,),
                         signals=(sig,),
                     )
@@ -312,6 +321,7 @@ def build_plan(
         blocks=nodes,
         edges=tuple(edges),
         issues=tuple(issues),
+        external=external_names,
         dt=dt,
         ticks=ticks,
     )

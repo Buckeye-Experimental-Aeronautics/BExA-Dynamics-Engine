@@ -3,11 +3,23 @@
 All records are NamedTuples, which makes them JAX pytrees without any extra
 registration. Blocks should reuse these types instead of defining a new
 record type per block.
+
+Solver convention: for every State field ``<name>``, the corresponding
+StateDeriv field is ``d<name>``. The field names listed in
+RENORMALIZE_STATE_FIELDS are unit-normalized after every RK4 step.
 """
 
 from typing import NamedTuple
 
 from jaxtyping import Array, Float
+
+DERIVATIVE_PREFIX = "d"
+RENORMALIZE_STATE_FIELDS = frozenset({"e_bi"})
+
+
+def derivative_field(field: str) -> str:
+    """Return the derivative signal name for a State field."""
+    return DERIVATIVE_PREFIX + field
 
 
 class State(NamedTuple):
@@ -20,11 +32,7 @@ class State(NamedTuple):
 
 
 class StateDeriv(NamedTuple):
-    """Time derivatives of the fields in :class:`State`.
-
-    Field names intentionally differ from ``State`` so derivative signals are
-    never mistaken for next-tick state updates.
-    """
+    """Time derivatives of the fields in :class:`State`."""
 
     dp_i: Float[Array, "3"]  # inertial velocity, m/s
     dv_b: Float[Array, "3"]  # body-frame acceleration, m/s^2

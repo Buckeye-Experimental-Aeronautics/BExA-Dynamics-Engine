@@ -1,12 +1,12 @@
-"""Physics helpers and block factories."""
+"""Physics helpers and blocks."""
 
-from .blocks import make_gravity, make_rigid_body
+from .blocks import gravity, rigid_body
 from .quaternion import normalize, quat_to_dcm, quat_to_euler
 
 __all__ = [
-    "make_gravity",
-    "make_rigid_body",
+    "gravity",
     "normalize",
     "quat_to_dcm",
     "quat_to_euler",
+    "rigid_body",
 ]

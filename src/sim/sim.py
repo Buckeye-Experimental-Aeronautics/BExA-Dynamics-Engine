@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from typing import Any, Iterable
 
+from .blocks.types import RENORMALIZE_STATE_FIELDS, derivative_field
 from .plan import Plan, build_plan
 
 __all__ = ["Sim"]
@@ -22,32 +24,43 @@ class Sim:
         state: Any,
         blocks: Iterable[Any] = (),
         *,
+        params: Mapping[str, Any] | None = None,
         end: int = 100,
         dt: float = 0.01,
         name: str = "simulation",
     ) -> None:
         self.state = state
         self.blocks = tuple(blocks)
+        self.params = dict(params) if params is not None else {}
         self.end = end
         self.dt = dt
         self.name = name
+        self._compiled: dict[Any, Any] = {}
 
-    def plan(self) -> Plan:
+    def plan(self, *, params: Mapping[str, Any] | None = None) -> Plan:
         """Scan the dependency graph and return the resolved execution plan."""
+        active_params = self.params if params is None else dict(params)
         return build_plan(
             self.blocks,
             state=self.state,
+            external=active_params.keys(),
             dt=self.dt,
             ticks=self.end,
             name=self.name,
         )
 
-    def run(self, *, record: bool = False):
+    def run(
+        self,
+        *,
+        params: Mapping[str, Any] | None = None,
+        record: bool = False,
+    ):
         """Advance the simulation with RK4 and return the final State.
 
-        With ``record=True``, returns ``(final_state, history)`` where history
-        is a State-shaped NamedTuple whose field arrays have a leading tick
-        axis (one entry per completed tick).
+        Parameters are passed as traced JAX inputs and may be overridden per
+        call. ``params`` defaults to the mapping provided to ``Sim``. With
+        ``record=True``, returns ``(final_state, history)`` where history is a
+        State-shaped NamedTuple with one leading entry per completed tick.
         """
         if isinstance(self.state, type):
             raise TypeError(
@@ -65,7 +78,8 @@ class Sim:
                 "run() requires a NamedTuple State instance (for example sim.blocks.State)."
             )
 
-        plan = self.plan()
+        active_params = self.params if params is None else dict(params)
+        plan = self.plan(params=active_params)
         if not plan.valid:
             messages = "\n".join(issue.message for issue in plan.errors)
             raise ValueError(f"Cannot run invalid simulation plan:\n{messages}")
@@ -75,8 +89,34 @@ class Sim:
         if self.dt is None or self.dt <= 0:
             raise ValueError(f"Simulation dt must be positive, got {self.dt!r}")
 
+        import jax.numpy as jnp
+
+        initial_dict = {
+            field: jnp.asarray(getattr(self.state, field))
+            for field in plan.state_fields
+        }
+        jax_params = {
+            name: jnp.asarray(value)
+            for name, value in active_params.items()
+        }
+
+        compiled = self._get_compiled(plan, record=record)
+        if record:
+            final_dict, history_dict = compiled(initial_dict, jax_params)
+            return state_cls(**final_dict), state_cls(**history_dict)
+
+        final_dict, _ = compiled(initial_dict, jax_params)
+        return state_cls(**final_dict)
+
+    def _get_compiled(self, plan: Plan, *, record: bool):
+        key = (record, plan, tuple(id(block_fn) for block_fn in self.blocks))
+        compiled = self._compiled.get(key)
+        if compiled is not None:
+            return compiled
+
         import jax
         import jax.numpy as jnp
+        from .physics.quaternion import normalize
 
         block_by_name = {}
         for block_fn in self.blocks:
@@ -87,18 +127,28 @@ class Sim:
 
         state_fields = plan.state_fields
         state_set = set(state_fields)
-        derivative_by_field = {field: f"d{field}" for field in state_fields}
-        dt = self.dt
+        derivative_by_field = {
+            field: derivative_field(field)
+            for field in state_fields
+        }
+        dt = plan.dt
+        if dt is None or plan.ticks is None:
+            raise ValueError("Simulation plan is missing dt or tick count.")
+        xs = jnp.arange(plan.ticks)
 
-        def derivative(state_dict):
+        def derivative(state_dict, params):
             signals = {}
             for node in plan.blocks:
                 fn = block_by_name[node.name]
                 spec = fn.__block_spec__
-                kwargs = {
-                    read: state_dict[read] if read in state_set else signals[read]
-                    for read in node.reads
-                }
+                kwargs = {}
+                for read in node.reads:
+                    if read in state_set:
+                        kwargs[read] = state_dict[read]
+                    elif read in signals:
+                        kwargs[read] = signals[read]
+                    else:
+                        kwargs[read] = params[read]
                 result = fn(**kwargs)
                 if hasattr(result, "_fields"):
                     produced = dict(zip(spec.outputs, result))
@@ -111,53 +161,37 @@ class Sim:
                 for field in state_fields
             }
 
-        def next_state(state_dict):
-            k1 = derivative(state_dict)
+        def next_state(state_dict, params):
+            k1 = derivative(state_dict, params)
             k2 = derivative({
                 field: state_dict[field] + 0.5 * dt * k1[field]
                 for field in state_fields
-            })
+            }, params)
             k3 = derivative({
                 field: state_dict[field] + 0.5 * dt * k2[field]
                 for field in state_fields
-            })
+            }, params)
             k4 = derivative({
                 field: state_dict[field] + dt * k3[field]
                 for field in state_fields
-            })
+            }, params)
             updated = {}
             for field in state_fields:
                 value = state_dict[field] + (dt / 6.0) * (
                     k1[field] + 2.0 * k2[field] + 2.0 * k3[field] + k4[field]
                 )
-                if field == "e_bi":
-                    value = value / jnp.linalg.norm(value, axis=-1, keepdims=True)
+                if field in RENORMALIZE_STATE_FIELDS:
+                    value = normalize(value)
                 updated[field] = value
             return updated
 
-        initial_dict = {
-            field: jnp.asarray(getattr(self.state, field))
-            for field in state_fields
-        }
-        xs = jnp.arange(self.end)
-
-        if record:
+        def rollout(init, params):
             def body(carry, _):
-                nxt = next_state(carry)
-                return nxt, nxt
+                nxt = next_state(carry, params)
+                return nxt, (nxt if record else None)
 
-            def rollout(init):
-                return jax.lax.scan(body, init, xs)
-
-            final_dict, history_dict = jax.jit(rollout)(initial_dict)
-            return state_cls(**final_dict), state_cls(**history_dict)
-
-        def body(carry, _):
-            nxt = next_state(carry)
-            return nxt, None
-
-        def rollout(init):
             return jax.lax.scan(body, init, xs)
 
-        final_dict, _ = jax.jit(rollout)(initial_dict)
-        return state_cls(**final_dict)
+        compiled = jax.jit(rollout)
+        self._compiled[key] = compiled
+        return compiled
