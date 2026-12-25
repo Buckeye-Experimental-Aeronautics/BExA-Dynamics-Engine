@@ -2,8 +2,8 @@
 
 ``build_plan`` scans decorated function blocks, infers edges from signal names,
 assigns each block to a topological layer, and collects preflight issues.
-Blocks that produce a field matching the persistent State schema are treated as
-next-tick state updates rather than same-tick signals.
+State updates are owned by the RK4 solver, so blocks only produce transient
+signals (including derivative signals named ``d<state_field>``).
 """
 
 from __future__ import annotations
@@ -22,7 +22,6 @@ class PlanNode:
     layer: int
     reads: tuple[str, ...]
     outputs: tuple[str, ...]
-    updates: tuple[str, ...] = ()
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -30,7 +29,6 @@ class PlanNode:
             "layer": self.layer,
             "reads": list(self.reads),
             "outputs": list(self.outputs),
-            "updates": list(self.updates),
         }
 
 
@@ -113,8 +111,7 @@ class _Prepared:
     name: str
     index: int
     reads: tuple[str, ...]
-    outputs: tuple[str, ...]  # transient, same-tick signals
-    updates: tuple[str, ...]  # persistent state fields
+    outputs: tuple[str, ...]
 
 
 def _state_schema(state: Any) -> tuple[type | None, tuple[str, ...]]:
@@ -150,6 +147,7 @@ def build_plan(
     """Scan blocks and return a layered, validated execution plan."""
     state_type, state_fields = _state_schema(state)
     state_set = set(state_fields)
+    derivative_fields = tuple(f"d{field}" for field in state_fields)
 
     if dt is not None and dt <= 0:
         raise ValueError(f"Simulation dt must be positive, got {dt!r}")
@@ -169,7 +167,18 @@ def build_plan(
             )
 
         raw_outputs = tuple(spec.outputs)
-        updates = tuple(sig for sig in raw_outputs if sig in state_set)
+        invalid_state_outputs = tuple(sig for sig in raw_outputs if sig in state_set)
+        for sig in invalid_state_outputs:
+            issues.append(
+                PlanIssue(
+                    "error",
+                    f"Block '{block_name}' outputs State field '{sig}'. Blocks "
+                    "produce transient/derivative signals; State updates are "
+                    "owned by the RK4 solver.",
+                    blocks=(block_name,),
+                    signals=(sig,),
+                )
+            )
         outputs = tuple(sig for sig in raw_outputs if sig not in state_set)
 
         entry = _Prepared(
@@ -177,15 +186,13 @@ def build_plan(
             index=index,
             reads=tuple(spec.reads),
             outputs=outputs,
-            updates=updates,
         )
         prepared.append(entry)
         by_name[block_name] = entry
         declaration_order.append(block_name)
 
-    # Producers of transient signals and persistent state fields.
+    # Producers of transient signals.
     transient_producer: dict[str, str] = {}
-    update_producer: dict[str, str] = {}
     for entry in prepared:
         for sig in entry.outputs:
             if sig in transient_producer:
@@ -200,19 +207,17 @@ def build_plan(
                 )
             else:
                 transient_producer[sig] = entry.name
-        for sig in entry.updates:
-            if sig in update_producer:
-                first = update_producer[sig]
-                issues.append(
-                    PlanIssue(
-                        "error",
-                        f"State field '{sig}' is updated by both '{first}' and '{entry.name}'.",
-                        blocks=(first, entry.name),
-                        signals=(sig,),
-                    )
+
+    # The RK4 solver consumes one derivative signal per State field.
+    for field, deriv in zip(state_fields, derivative_fields):
+        if deriv not in transient_producer:
+            issues.append(
+                PlanIssue(
+                    "error",
+                    f"Missing derivative signal '{deriv}' for State field '{field}'.",
+                    signals=(deriv,),
                 )
-            else:
-                update_producer[sig] = entry.name
+            )
 
     # Same-tick signal edges; State fields are always available at tick start.
     edges: list[PlanEdge] = []
@@ -234,8 +239,8 @@ def build_plan(
             else:
                 edges.append(PlanEdge(source, entry.name, sig))
 
-    # Warnings for outputs nobody consumes.
-    consumed = {edge.signal for edge in edges}
+    # Warnings for outputs nobody consumes; solver consumes derivative outputs.
+    consumed = {edge.signal for edge in edges} | set(derivative_fields)
     for entry in prepared:
         for sig in entry.outputs:
             if sig not in consumed:
@@ -296,7 +301,6 @@ def build_plan(
             layer=layers.get(entry.name, -1),
             reads=entry.reads,
             outputs=entry.outputs,
-            updates=entry.updates,
         )
         for entry in order
     )

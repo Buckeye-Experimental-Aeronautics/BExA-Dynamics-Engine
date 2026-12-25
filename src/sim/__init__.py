@@ -15,9 +15,3 @@ __all__ = [
     "Wrench",
     "block",
 ]
-
-end_time = 100
-
-
-def main() -> None:
-    print("Hello world")

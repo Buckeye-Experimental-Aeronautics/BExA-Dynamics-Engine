@@ -42,25 +42,20 @@ def rigid_body(v_b, w_b, f_b, m_b) -> StateDeriv:
     return StateDeriv(dp_i=v_b, dv_b=w_b, dw_b=f_b, de_bi=m_b)
 
 
-@block
-def integrate(p_i, v_b, w_b, e_bi, dp_i, dv_b, dw_b, de_bi) -> State:
-    return State(p_i, v_b, w_b, e_bi)
-
-
-BRANCHING_BLOCKS = [atmosphere, aero_force, aero_moment, net_wrench, rigid_body, integrate]
+BRANCHING_BLOCKS = [atmosphere, aero_force, aero_moment, net_wrench, rigid_body]
 
 
 def test_plan_builds_layers_and_edges():
     plan = Sim(State, BRANCHING_BLOCKS, end=100, dt=0.01).plan()
 
     assert plan.valid
+    assert plan.issues == ()
     assert [(n.name, n.layer) for n in plan.blocks] == [
         ("atmosphere", 0),
         ("aero_force", 1),
         ("aero_moment", 1),
         ("net_wrench", 2),
         ("rigid_body", 3),
-        ("integrate", 4),
     ]
     assert [(e.source, e.target, e.signal) for e in plan.edges] == [
         ("atmosphere", "aero_force", "rho"),
@@ -69,17 +64,12 @@ def test_plan_builds_layers_and_edges():
         ("aero_moment", "net_wrench", "m_a"),
         ("net_wrench", "rigid_body", "f_b"),
         ("net_wrench", "rigid_body", "m_b"),
-        ("rigid_body", "integrate", "dp_i"),
-        ("rigid_body", "integrate", "dv_b"),
-        ("rigid_body", "integrate", "dw_b"),
-        ("rigid_body", "integrate", "de_bi"),
     ]
-    integrate_node = next(n for n in plan.blocks if n.name == "integrate")
-    assert integrate_node.updates == ("p_i", "v_b", "w_b", "e_bi")
-    assert all(e.source != "integrate" for e in plan.edges)
+    rigid_node = next(n for n in plan.blocks if n.name == "rigid_body")
+    assert rigid_node.outputs == ("dp_i", "dv_b", "dw_b", "de_bi")
 
     data = plan.to_dict()
-    assert data["meta"]["blocks"] == 6
+    assert data["meta"]["blocks"] == 5
     assert data["stateFields"] == ["p_i", "v_b", "w_b", "e_bi"]
 
 
@@ -90,10 +80,10 @@ def test_plan_missing_signal():
 
     plan = Sim(State, [lone]).plan()
     assert not plan.valid
-    assert [(i.level, i.blocks, i.signals) for i in plan.errors] == [
-        ("error", ("lone",), ("x",)),
-    ]
-    assert "no block produces it" in plan.errors[0].message
+    assert any(
+        i.blocks == ("lone",) and i.signals == ("x",) and "no block produces it" in i.message
+        for i in plan.errors
+    )
 
 
 def test_plan_cycle():
@@ -109,6 +99,19 @@ def test_plan_cycle():
     assert not plan.valid
     assert any("Cycle" in i.message for i in plan.errors)
     assert all(n.layer == -1 for n in plan.blocks)
+
+
+def test_plan_rejects_state_updates_from_blocks():
+    @block
+    def bad_writer(p_i) -> State:
+        return State(p_i, p_i, p_i, p_i)
+
+    plan = Sim(State, [bad_writer]).plan()
+    assert not plan.valid
+    assert any(
+        i.signals == ("p_i",) and "State updates are owned by the RK4 solver" in i.message
+        for i in plan.errors
+    )
 
 
 def test_duplicate_block_names_raise():
