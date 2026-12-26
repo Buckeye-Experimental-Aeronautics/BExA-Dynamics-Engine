@@ -15,14 +15,5 @@ def quat_to_dcm(e: Float[Array, "4"]) -> Float[Array, "3 3"]:
     ], axis=-2)
 
 
-def quat_to_euler(e: Float[Array, "4"]) -> Float[Array, "3"]:
-    e0, ex, ey, ez = e[0], e[1], e[2], e[3]
-    return jnp.stack([
-        jnp.atan2(2*(e0*ex + ey*ez), e0**2 + ez**2 - ex**2 - ey**2),
-        jnp.asin(2*(e0*ey - ex*ez)),
-        jnp.atan2(2*(e0*ez + ex*ey), e0**2 + ex**2 - ey**2 - ez**2),
-    ], axis=-1)
-
-
 def normalize(e: Float[Array, "4"]) -> Float[Array, "4"]:
     return e / jnp.linalg.norm(e, axis=-1, keepdims=True)

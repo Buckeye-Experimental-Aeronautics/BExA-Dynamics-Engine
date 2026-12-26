@@ -4,6 +4,8 @@ import pytest
 
 from sim import Sim, State, StateDeriv, Wrench, block
 
+# Test-only wiring stubs; real physics blocks live in sim.physics.
+
 
 class RhoOut(NamedTuple):
     rho: object
@@ -38,11 +40,11 @@ def net_wrench(f_a, m_a) -> Wrench:
 
 
 @block
-def rigid_body(v_b, w_b, f_b, m_b) -> StateDeriv:
+def stub_rigid_body(v_b, w_b, f_b, m_b) -> StateDeriv:
     return StateDeriv(dp_i=v_b, dv_b=w_b, dw_b=f_b, de_bi=m_b)
 
 
-BRANCHING_BLOCKS = [atmosphere, aero_force, aero_moment, net_wrench, rigid_body]
+BRANCHING_BLOCKS = [atmosphere, aero_force, aero_moment, net_wrench, stub_rigid_body]
 
 
 def test_plan_builds_layers_and_edges():
@@ -55,17 +57,17 @@ def test_plan_builds_layers_and_edges():
         ("aero_force", 1),
         ("aero_moment", 1),
         ("net_wrench", 2),
-        ("rigid_body", 3),
+        ("stub_rigid_body", 3),
     ]
     assert [(e.source, e.target, e.signal) for e in plan.edges] == [
         ("atmosphere", "aero_force", "rho"),
         ("atmosphere", "aero_moment", "rho"),
         ("aero_force", "net_wrench", "f_a"),
         ("aero_moment", "net_wrench", "m_a"),
-        ("net_wrench", "rigid_body", "f_b"),
-        ("net_wrench", "rigid_body", "m_b"),
+        ("net_wrench", "stub_rigid_body", "f_b"),
+        ("net_wrench", "stub_rigid_body", "m_b"),
     ]
-    rigid_node = next(n for n in plan.blocks if n.name == "rigid_body")
+    rigid_node = next(n for n in plan.blocks if n.name == "stub_rigid_body")
     assert rigid_node.outputs == ("dp_i", "dv_b", "dw_b", "de_bi")
 
     data = plan.to_dict()
