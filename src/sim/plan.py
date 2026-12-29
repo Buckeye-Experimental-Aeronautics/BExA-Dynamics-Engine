@@ -1,6 +1,6 @@
 """Build the validated, layered dependency graph for a simulation.
 
-``build_plan`` scans decorated function blocks, infers edges from signal names,
+``build_plan`` scans plain block functions, infers edges from signal names,
 assigns each block to a topological layer, and collects preflight issues.
 State updates are owned by the RK4 solver, so blocks only produce transient
 signals (including derivative signals named ``d<state_field>``).
@@ -8,9 +8,10 @@ signals (including derivative signals named ``d<state_field>``).
 
 from __future__ import annotations
 
-from dataclasses import dataclass
-from typing import Any, Iterable, Literal
+from dataclasses import dataclass, field
+from typing import Any, Callable, Iterable, Literal
 
+from .blocks.spec import describe_block
 from .blocks.types import derivative_field
 
 __all__ = ["Plan", "PlanNode", "PlanEdge", "PlanIssue", "build_plan"]
@@ -24,14 +25,7 @@ class PlanNode:
     layer: int
     reads: tuple[str, ...]
     outputs: tuple[str, ...]
-
-    def to_dict(self) -> dict[str, Any]:
-        return {
-            "id": self.name,
-            "layer": self.layer,
-            "reads": list(self.reads),
-            "outputs": list(self.outputs),
-        }
+    fn: Callable[..., Any] = field(repr=False)
 
 
 @dataclass(frozen=True)
@@ -41,9 +35,6 @@ class PlanEdge:
     source: str
     target: str
     signal: str
-
-    def to_dict(self) -> dict[str, str]:
-        return {"from": self.source, "to": self.target, "signal": self.signal}
 
 
 @dataclass(frozen=True)
@@ -55,21 +46,12 @@ class PlanIssue:
     blocks: tuple[str, ...] = ()
     signals: tuple[str, ...] = ()
 
-    def to_dict(self) -> dict[str, Any]:
-        return {
-            "level": self.level,
-            "message": self.message,
-            "blocks": list(self.blocks),
-            "signals": list(self.signals),
-        }
-
 
 @dataclass(frozen=True)
 class Plan:
     """The resolved execution graph returned by ``sim.plan()``."""
 
     name: str
-    state_type: type | None
     state_fields: tuple[str, ...]
     blocks: tuple[PlanNode, ...]
     edges: tuple[PlanEdge, ...]
@@ -90,25 +72,6 @@ class Plan:
     def valid(self) -> bool:
         return not self.errors
 
-    def to_dict(self) -> dict[str, Any]:
-        """JSON-serializable representation used by the plan view."""
-        return {
-            "meta": {
-                "name": self.name,
-                "dt": self.dt,
-                "ticks": self.ticks,
-                "blocks": len(self.blocks),
-                "valid": self.valid,
-                "warnings": len(self.warnings),
-                "errors": len(self.errors),
-            },
-            "stateFields": list(self.state_fields),
-            "external": list(self.external),
-            "blocks": [node.to_dict() for node in self.blocks],
-            "edges": [edge.to_dict() for edge in self.edges],
-            "issues": [issue.to_dict() for issue in self.issues],
-        }
-
 
 @dataclass(frozen=True)
 class _Prepared:
@@ -116,28 +79,20 @@ class _Prepared:
     index: int
     reads: tuple[str, ...]
     outputs: tuple[str, ...]
+    fn: Callable[..., Any] = field(repr=False)
 
 
-def _state_schema(state: Any) -> tuple[type | None, tuple[str, ...]]:
+def _state_schema(state: Any) -> tuple[str, ...]:
     state_type = state if isinstance(state, type) else type(state)
     if (
         isinstance(state_type, type)
         and issubclass(state_type, tuple)
         and hasattr(state_type, "_fields")
     ):
-        return state_type, tuple(str(f) for f in state_type._fields)
+        return tuple(str(f) for f in state_type._fields)
     raise TypeError(
         "state must be a NamedTuple type or instance (for example sim.blocks.State)"
     )
-
-
-def _block_spec(block_obj: Any):
-    spec = getattr(block_obj, "__block_spec__", None)
-    if spec is None:
-        raise TypeError(
-            f"Block {block_obj!r} has no __block_spec__. Decorate it with @block."
-        )
-    return spec
 
 
 def build_plan(
@@ -150,7 +105,7 @@ def build_plan(
     name: str = "simulation",
 ) -> Plan:
     """Scan blocks and return a layered, validated execution plan."""
-    state_type, state_fields = _state_schema(state)
+    state_fields = _state_schema(state)
     state_set = set(state_fields)
     derivative_fields = tuple(derivative_field(field) for field in state_fields)
     external_names = tuple(sorted(set(external)))
@@ -165,7 +120,7 @@ def build_plan(
     declaration_order: list[str] = []
 
     for index, block_obj in enumerate(blocks):
-        spec = _block_spec(block_obj)
+        spec = describe_block(block_obj)
         block_name = spec.name
         if block_name in by_name:
             raise ValueError(
@@ -193,6 +148,7 @@ def build_plan(
             index=index,
             reads=tuple(spec.reads),
             outputs=outputs,
+            fn=block_obj,
         )
         prepared.append(entry)
         by_name[block_name] = entry
@@ -310,13 +266,13 @@ def build_plan(
             layer=layers.get(entry.name, -1),
             reads=entry.reads,
             outputs=entry.outputs,
+            fn=entry.fn,
         )
         for entry in order
     )
 
     return Plan(
         name=name,
-        state_type=state_type,
         state_fields=state_fields,
         blocks=nodes,
         edges=tuple(edges),

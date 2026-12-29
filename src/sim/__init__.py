@@ -1,6 +1,6 @@
 """Simulation package."""
 
-from .blocks import State, StateDeriv, Wrench, block
+from .blocks import State, StateDeriv, Wrench
 from .plan import Plan, PlanEdge, PlanIssue, PlanNode
 from .sim import Sim
 
@@ -13,5 +13,4 @@ __all__ = [
     "State",
     "StateDeriv",
     "Wrench",
-    "block",
 ]

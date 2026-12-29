@@ -9,13 +9,12 @@ from __future__ import annotations
 
 import jax.numpy as jnp
 
-from ..blocks import StateDeriv, Wrench, block
+from ..blocks import StateDeriv, Wrench
 from .quaternion import quat_to_dcm
 
 __all__ = ["gravity", "rigid_body"]
 
 
-@block
 def rigid_body(v_b, w_b, e_bi, f_b, m_b, mass, J_b) -> StateDeriv:
     """Rigid-body derivatives; reads scalar ``mass`` and inertia ``J_b``."""
     inertia_inv = jnp.linalg.inv(J_b)
@@ -36,7 +35,6 @@ def rigid_body(v_b, w_b, e_bi, f_b, m_b, mass, J_b) -> StateDeriv:
     return StateDeriv(dp_i=dp_i, dv_b=dv_b, dw_b=dw_b, de_bi=de_bi)
 
 
-@block
 def gravity(e_bi, mass, gravity_accel) -> Wrench:
     """Constant NED gravity load; reads scalar ``mass`` and ``gravity_accel``."""
     g = mass * gravity_accel

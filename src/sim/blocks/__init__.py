@@ -1,6 +1,6 @@
-"""Shared record types and the ``@block`` decorator."""
+"""Shared record types and block metadata."""
 
-from .decorator import BlockSpec, block
+from .spec import BlockSpec
 from .types import (
     RENORMALIZE_STATE_FIELDS,
     State,
@@ -15,6 +15,5 @@ __all__ = [
     "State",
     "StateDeriv",
     "Wrench",
-    "block",
     "derivative_field",
 ]

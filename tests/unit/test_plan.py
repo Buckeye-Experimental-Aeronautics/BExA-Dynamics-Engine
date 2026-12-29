@@ -2,7 +2,9 @@ from typing import NamedTuple
 
 import pytest
 
-from sim import Sim, State, StateDeriv, Wrench, block
+from sim import Sim, State, StateDeriv, Wrench
+from sim.blocks import BlockSpec
+from sim.blocks.spec import describe_block
 
 # Test-only wiring stubs; real physics blocks live in sim.physics.
 
@@ -19,27 +21,22 @@ class AeroMomentOut(NamedTuple):
     m_a: object
 
 
-@block
 def atmosphere(p_i) -> RhoOut:
     return RhoOut(rho=p_i)
 
 
-@block
 def aero_force(v_b, w_b, rho) -> AeroForceOut:
     return AeroForceOut(f_a=rho)
 
 
-@block
 def aero_moment(v_b, w_b, rho) -> AeroMomentOut:
     return AeroMomentOut(m_a=rho)
 
 
-@block
 def net_wrench(f_a, m_a) -> Wrench:
     return Wrench(f_b=f_a, m_b=m_a)
 
 
-@block
 def stub_rigid_body(v_b, w_b, f_b, m_b) -> StateDeriv:
     return StateDeriv(dp_i=v_b, dv_b=w_b, dw_b=f_b, de_bi=m_b)
 
@@ -70,13 +67,8 @@ def test_plan_builds_layers_and_edges():
     rigid_node = next(n for n in plan.blocks if n.name == "stub_rigid_body")
     assert rigid_node.outputs == ("dp_i", "dv_b", "dw_b", "de_bi")
 
-    data = plan.to_dict()
-    assert data["meta"]["blocks"] == 5
-    assert data["stateFields"] == ["p_i", "v_b", "w_b", "e_bi"]
-
 
 def test_plan_missing_signal():
-    @block
     def lone(x) -> object:
         return x
 
@@ -89,11 +81,9 @@ def test_plan_missing_signal():
 
 
 def test_plan_cycle():
-    @block
     def a(b) -> object:
         return b
 
-    @block
     def b(a) -> object:
         return a
 
@@ -104,7 +94,6 @@ def test_plan_cycle():
 
 
 def test_plan_rejects_state_updates_from_blocks():
-    @block
     def bad_writer(p_i) -> State:
         return State(p_i, p_i, p_i, p_i)
 
@@ -117,7 +106,6 @@ def test_plan_rejects_state_updates_from_blocks():
 
 
 def test_duplicate_block_names_raise():
-    @block
     def dup(p_i) -> object:
         return p_i
 
@@ -125,21 +113,61 @@ def test_duplicate_block_names_raise():
         return p_i
 
     dup_alias.__name__ = "dup"
-    dup_alias = block(dup_alias)
 
     with pytest.raises(ValueError):
         Sim(State, [dup, dup_alias]).plan()
 
 
-def test_block_decorator_is_function_only():
+def test_describe_block_extracts_ports():
+    def sample(x, y) -> Wrench:
+        return Wrench(f_b=x, m_b=y)
+
+    spec = describe_block(sample)
+
+    assert spec == BlockSpec(name="sample", reads=("x", "y"), outputs=("f_b", "m_b"))
+    assert not hasattr(sample, "__block_spec__")
+
+    def scalar(x) -> object:
+        return x
+
+    assert describe_block(scalar) == BlockSpec(
+        name="scalar", reads=("x",), outputs=("scalar",)
+    )
+
+
+def test_describe_block_validates_signatures():
     class NotAFunction:
         pass
 
     with pytest.raises(TypeError):
-        block(NotAFunction)
+        describe_block(NotAFunction)
 
     def unannotated(x):
         return x
 
     with pytest.raises(TypeError):
-        block(unannotated)
+        describe_block(unannotated)
+
+    def defaulted(x=1) -> object:
+        return x
+
+    with pytest.raises(TypeError):
+        describe_block(defaulted)
+
+    def variadic(*args) -> object:
+        return args
+
+    with pytest.raises(TypeError):
+        describe_block(variadic)
+
+    def positional_only(x, /) -> object:
+        return x
+
+    with pytest.raises(TypeError):
+        describe_block(positional_only)
+
+    def returns_none(x) -> None:
+        return None
+
+    with pytest.raises(TypeError):
+        describe_block(returns_none)

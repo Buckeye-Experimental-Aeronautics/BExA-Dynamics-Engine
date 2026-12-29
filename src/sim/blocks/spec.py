@@ -1,13 +1,14 @@
-"""Decorator that extracts block port metadata for the simulation graph.
+"""Extract block port metadata from plain function signatures.
 
-Block authors write ordinary functions. ``@block`` inspects the function
-signature and return annotation and records:
+Block authors write ordinary functions. ``describe_block`` inspects the
+function signature and return annotation and records:
 
 * input port names (every parameter),
 * output port names (NamedTuple fields, or the function name for a single
   output value).
 
-The decorator has one usage: bare ``@block`` with no arguments.
+Metadata is extracted when planning a simulation; functions are not mutated or
+registered globally.
 """
 
 from __future__ import annotations
@@ -16,29 +17,27 @@ import inspect
 from dataclasses import dataclass
 from typing import Any, Callable, get_type_hints
 
-__all__ = ["BlockSpec", "block"]
+__all__ = ["BlockSpec", "describe_block"]
 
 
 @dataclass(frozen=True)
 class BlockSpec:
-    """Static metadata attached to a decorated function as ``__block_spec__``."""
+    """Static port metadata for one simulation block."""
 
     name: str
     reads: tuple[str, ...]
     outputs: tuple[str, ...]
 
 
-def block(fn: Callable[..., Any]) -> Callable[..., Any]:
-    """Decorate a function as a simulation block.
+def describe_block(fn: Callable[..., Any]) -> BlockSpec:
+    """Describe a function as a simulation block.
 
     Every parameter is an input matched by name. A NamedTuple return exposes
     its fields as outputs; any other return annotation exposes one output named
     after the function.
     """
     if not inspect.isfunction(fn):
-        raise TypeError(
-            f"@block can only decorate functions, got {type(fn).__name__}"
-        )
+        raise TypeError(f"block must be a function, got {type(fn).__name__}")
 
     block_name = fn.__name__
     if not block_name.isidentifier():
@@ -51,12 +50,11 @@ def block(fn: Callable[..., Any]) -> Callable[..., Any]:
     record_fields = _record_fields(return_type)
     outputs = record_fields if record_fields is not None else (block_name,)
 
-    fn.__block_spec__ = BlockSpec(  # type: ignore[attr-defined]
+    return BlockSpec(
         name=block_name,
         reads=reads,
         outputs=outputs,
     )
-    return fn
 
 
 def _read_names(fn: Callable[..., Any], block_name: str) -> tuple[str, ...]:
@@ -81,6 +79,12 @@ def _read_names(fn: Callable[..., Any], block_name: str) -> tuple[str, ...]:
             raise TypeError(
                 f"{block_name}: input {param.name!r} is positional-only; "
                 "block inputs are passed by keyword"
+            )
+        if param.default is not inspect.Parameter.empty:
+            raise TypeError(
+                f"{block_name}: input {param.name!r} has a default value; "
+                "block inputs must be explicit State fields, block outputs, "
+                "or simulation parameters"
             )
         names.append(param.name)
     return tuple(names)
