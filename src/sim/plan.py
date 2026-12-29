@@ -25,6 +25,7 @@ class PlanNode:
     layer: int
     reads: tuple[str, ...]
     outputs: tuple[str, ...]
+    returns_record: bool
     fn: Callable[..., Any] = field(repr=False)
 
 
@@ -53,6 +54,7 @@ class Plan:
 
     name: str
     state_fields: tuple[str, ...]
+    derivative_signals: tuple[str, ...]
     blocks: tuple[PlanNode, ...]
     edges: tuple[PlanEdge, ...]
     issues: tuple[PlanIssue, ...] = ()
@@ -79,6 +81,7 @@ class _Prepared:
     index: int
     reads: tuple[str, ...]
     outputs: tuple[str, ...]
+    returns_record: bool
     fn: Callable[..., Any] = field(repr=False)
 
 
@@ -107,7 +110,7 @@ def build_plan(
     """Scan blocks and return a layered, validated execution plan."""
     state_fields = _state_schema(state)
     state_set = set(state_fields)
-    derivative_fields = tuple(derivative_field(field) for field in state_fields)
+    derivative_signals = tuple(derivative_field(field) for field in state_fields)
     external_names = tuple(sorted(set(external)))
     external_set = set(external_names)
 
@@ -148,6 +151,7 @@ def build_plan(
             index=index,
             reads=tuple(spec.reads),
             outputs=outputs,
+            returns_record=spec.returns_record,
             fn=block_obj,
         )
         prepared.append(entry)
@@ -172,7 +176,7 @@ def build_plan(
                 transient_producer[sig] = entry.name
 
     # The RK4 solver consumes one derivative signal per State field.
-    for field, deriv in zip(state_fields, derivative_fields):
+    for field, deriv in zip(state_fields, derivative_signals):
         if deriv not in transient_producer:
             issues.append(
                 PlanIssue(
@@ -205,7 +209,7 @@ def build_plan(
                 edges.append(PlanEdge(source, entry.name, sig))
 
     # Warnings for outputs nobody consumes; solver consumes derivative outputs.
-    consumed = {edge.signal for edge in edges} | set(derivative_fields)
+    consumed = {edge.signal for edge in edges} | set(derivative_signals)
     for entry in prepared:
         for sig in entry.outputs:
             if sig not in consumed:
@@ -266,6 +270,7 @@ def build_plan(
             layer=layers.get(entry.name, -1),
             reads=entry.reads,
             outputs=entry.outputs,
+            returns_record=entry.returns_record,
             fn=entry.fn,
         )
         for entry in order
@@ -274,6 +279,7 @@ def build_plan(
     return Plan(
         name=name,
         state_fields=state_fields,
+        derivative_signals=derivative_signals,
         blocks=nodes,
         edges=tuple(edges),
         issues=tuple(issues),

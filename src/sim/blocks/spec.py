@@ -27,6 +27,7 @@ class BlockSpec:
     name: str
     reads: tuple[str, ...]
     outputs: tuple[str, ...]
+    returns_record: bool
 
 
 def describe_block(fn: Callable[..., Any]) -> BlockSpec:
@@ -48,12 +49,14 @@ def describe_block(fn: Callable[..., Any]) -> BlockSpec:
     reads = _read_names(fn, block_name)
     return_type = _return_type(fn, block_name)
     record_fields = _record_fields(return_type)
-    outputs = record_fields if record_fields is not None else (block_name,)
+    returns_record = record_fields is not None
+    outputs = record_fields if returns_record else (block_name,)
 
     return BlockSpec(
         name=block_name,
         reads=reads,
         outputs=outputs,
+        returns_record=returns_record,
     )
 
 

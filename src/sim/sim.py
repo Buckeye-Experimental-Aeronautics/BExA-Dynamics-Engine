@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any, Iterable
 
-from .blocks.types import RENORMALIZE_STATE_FIELDS, derivative_field
+from .blocks.types import RENORMALIZE_STATE_FIELDS
 from .plan import Plan, build_plan
 
 __all__ = ["Sim"]
@@ -119,37 +119,27 @@ class Sim:
         from .physics.quaternion import normalize
 
         state_fields = plan.state_fields
-        state_set = set(state_fields)
-        derivative_by_field = {
-            field: derivative_field(field)
-            for field in state_fields
-        }
+        derivative_signals = plan.derivative_signals
         dt = plan.dt
         if dt is None or plan.ticks is None:
             raise ValueError("Simulation plan is missing dt or tick count.")
         xs = jnp.arange(plan.ticks)
 
         def derivative(state_dict, params):
-            signals = {}
+            values = {**params, **state_dict}
             for node in plan.blocks:
-                kwargs = {}
-                for read in node.reads:
-                    if read in state_set:
-                        kwargs[read] = state_dict[read]
-                    elif read in signals:
-                        kwargs[read] = signals[read]
-                    else:
-                        kwargs[read] = params[read]
-                result = node.fn(**kwargs)
-                if hasattr(result, "_fields"):
-                    produced = dict(zip(node.outputs, result))
+                result = node.fn(
+                    **{read: values[read] for read in node.reads}
+                )
+                if node.returns_record:
+                    produced = zip(node.outputs, result)
                 else:
-                    produced = {node.outputs[0]: result}
-                for name, value in produced.items():
-                    signals[name] = jnp.asarray(value)
+                    produced = ((node.outputs[0], result),)
+                for name, value in produced:
+                    values[name] = jnp.asarray(value)
             return {
-                field: signals[derivative_by_field[field]]
-                for field in state_fields
+                field: values[signal]
+                for field, signal in zip(state_fields, derivative_signals)
             }
 
         def next_state(state_dict, params):

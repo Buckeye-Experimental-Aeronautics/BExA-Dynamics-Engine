@@ -1,5 +1,6 @@
 from typing import NamedTuple
 
+import jax.numpy as jnp
 import pytest
 
 from sim import Sim, State, StateDeriv, Wrench
@@ -66,6 +67,8 @@ def test_plan_builds_layers_and_edges():
     ]
     rigid_node = next(n for n in plan.blocks if n.name == "stub_rigid_body")
     assert rigid_node.outputs == ("dp_i", "dv_b", "dw_b", "de_bi")
+    assert rigid_node.returns_record
+    assert plan.derivative_signals == ("dp_i", "dv_b", "dw_b", "de_bi")
 
 
 def test_plan_missing_signal():
@@ -124,15 +127,36 @@ def test_describe_block_extracts_ports():
 
     spec = describe_block(sample)
 
-    assert spec == BlockSpec(name="sample", reads=("x", "y"), outputs=("f_b", "m_b"))
+    assert spec == BlockSpec(
+        name="sample",
+        reads=("x", "y"),
+        outputs=("f_b", "m_b"),
+        returns_record=True,
+    )
     assert not hasattr(sample, "__block_spec__")
 
     def scalar(x) -> object:
         return x
 
     assert describe_block(scalar) == BlockSpec(
-        name="scalar", reads=("x",), outputs=("scalar",)
+        name="scalar",
+        reads=("x",),
+        outputs=("scalar",),
+        returns_record=False,
     )
+
+
+def test_scalar_output_block_runs():
+    class ScalarState(NamedTuple):
+        x: object
+
+    def dx(x) -> object:
+        return -x
+
+    sim = Sim(ScalarState(x=jnp.array(1.0)), [dx], dt=0.1, end=1)
+    final = sim.run()
+
+    assert jnp.allclose(final.x, jnp.exp(-0.1), atol=1e-6)
 
 
 def test_describe_block_validates_signatures():
