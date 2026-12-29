@@ -39,7 +39,6 @@ def test_falling_ball_matches_analytic_solution():
         params=params,
         end=TICKS,
         dt=DT,
-        name="falling_ball",
     )
 
     validation = sim.validate()
@@ -80,8 +79,7 @@ def test_falling_ball_matches_analytic_solution():
         params=heavy_params,
         end=TICKS,
         dt=DT,
-        name="falling_ball_heavy",
     )
-    final_heavy = heavy_sim.run()
+    final_heavy = heavy_sim.run(record=False)
     assert jnp.allclose(final_heavy.p_i, final.p_i, rtol=RTOL, atol=ATOL)
     assert jnp.allclose(final_heavy.v_b, final.v_b, rtol=RTOL, atol=ATOL)

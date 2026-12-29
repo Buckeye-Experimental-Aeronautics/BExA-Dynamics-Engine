@@ -69,7 +69,6 @@ def simulation():
         params=PARAMS,
         end=TICKS,
         dt=DT,
-        name="nasa_case02_brick",
     )
     final, history = sim.run(record=True)
     return sim, final, history

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass, field
+from numbers import Real
 from typing import Any, Callable, Iterable, Literal
 
 from .blocks.spec import describe_block
@@ -286,19 +287,32 @@ class Sim:
     def __init__(
         self,
         state: Any,
-        blocks: Iterable[Any] = (),
+        blocks: Iterable[Any],
         *,
-        params: Mapping[str, Any] | None = None,
-        end: int = 100,
-        dt: float = 0.01,
-        name: str = "simulation",
+        params: Mapping[str, Any],
+        end: int,
+        dt: float,
     ) -> None:
+        if blocks is None:
+            raise TypeError("blocks must be an iterable of block functions, not None")
+        if not isinstance(params, Mapping):
+            raise TypeError(f"params must be a mapping, got {type(params).__name__}")
+        if not isinstance(end, int) or isinstance(end, bool) or end < 0:
+            raise ValueError(
+                f"Simulation end must be a non-negative integer, got {end!r}"
+            )
+        if (
+            isinstance(dt, bool)
+            or not isinstance(dt, Real)
+            or dt <= 0
+        ):
+            raise ValueError(f"Simulation dt must be positive, got {dt!r}")
+
         self.state = state
         self.blocks = tuple(blocks)
-        self.params = dict(params) if params is not None else {}
+        self.params = dict(params)
         self.end = end
         self.dt = dt
-        self.name = name
         self._compiled: dict[Any, Any] = {}
 
     def _resolve_graph(self, params: Mapping[str, Any]) -> _ResolvedGraph:
@@ -316,7 +330,7 @@ class Sim:
     def run(
         self,
         *,
-        record: bool = False,
+        record: bool,
     ):
         """Advance the simulation with RK4 and return the final State.
 
@@ -325,6 +339,8 @@ class Sim:
         ``(final_state, history)`` where history is a State-shaped NamedTuple
         with one leading entry per completed tick.
         """
+        if not isinstance(record, bool):
+            raise TypeError(f"record must be a bool, got {type(record).__name__}")
         if isinstance(self.state, type):
             raise TypeError(
                 "run() requires a State instance, not a State type; use sim.validate() "

@@ -46,7 +46,7 @@ BRANCHING_BLOCKS = [atmosphere, aero_force, aero_moment, net_wrench, stub_rigid_
 
 
 def test_resolved_graph_builds_layers_and_edges():
-    sim = Sim(State, BRANCHING_BLOCKS, end=100, dt=0.01)
+    sim = Sim(State, BRANCHING_BLOCKS, params={}, end=100, dt=0.01)
     graph = sim._resolve_graph(sim.params)
 
     assert graph.issues == ()
@@ -75,7 +75,7 @@ def test_validate_missing_signal():
     def lone(x) -> object:
         return x
 
-    result = Sim(State, [lone]).validate()
+    result = Sim(State, [lone], params={}, end=100, dt=0.01).validate()
     assert not result.valid
     assert any(
         i.blocks == ("lone",) and i.signals == ("x",) and "no block produces it" in i.message
@@ -90,7 +90,7 @@ def test_validate_cycle():
     def b(a) -> object:
         return a
 
-    sim = Sim(State, [a, b])
+    sim = Sim(State, [a, b], params={}, end=100, dt=0.01)
     result = sim.validate()
     assert not result.valid
     assert any("Cycle" in i.message for i in result.errors)
@@ -102,7 +102,7 @@ def test_validate_rejects_state_updates_from_blocks():
     def bad_writer(p_i) -> State:
         return State(p_i, p_i, p_i, p_i)
 
-    result = Sim(State, [bad_writer]).validate()
+    result = Sim(State, [bad_writer], params={}, end=100, dt=0.01).validate()
     assert not result.valid
     assert any(
         i.signals == ("p_i",) and "State updates are owned by the RK4 solver" in i.message
@@ -120,7 +120,7 @@ def test_duplicate_block_names_raise():
     dup_alias.__name__ = "dup"
 
     with pytest.raises(ValueError):
-        Sim(State, [dup, dup_alias]).validate()
+        Sim(State, [dup, dup_alias], params={}, end=100, dt=0.01).validate()
 
 
 def test_describe_block_extracts_ports():
@@ -155,10 +155,37 @@ def test_scalar_output_block_runs():
     def dx(x) -> object:
         return -x
 
-    sim = Sim(ScalarState(x=jnp.array(1.0)), [dx], dt=0.1, end=1)
-    final = sim.run()
+    sim = Sim(
+        ScalarState(x=jnp.array(1.0)),
+        [dx],
+        params={},
+        end=1,
+        dt=0.1,
+    )
+    final = sim.run(record=False)
 
     assert jnp.allclose(final.x, jnp.exp(-0.1), atol=1e-6)
+
+
+def test_sim_requires_non_none_config():
+    class ScalarState(NamedTuple):
+        x: object
+
+    def dx(x) -> object:
+        return -x
+
+    state = ScalarState(x=jnp.array(1.0))
+
+    with pytest.raises(TypeError):
+        Sim(state, None, params={}, end=1, dt=0.1)
+    with pytest.raises(TypeError):
+        Sim(state, [dx], params=None, end=1, dt=0.1)
+    with pytest.raises(ValueError):
+        Sim(state, [dx], params={}, end=None, dt=0.1)
+    with pytest.raises(ValueError):
+        Sim(state, [dx], params={}, end=1, dt=None)
+    with pytest.raises(TypeError):
+        Sim(state, [dx], params={}, end=1, dt=0.1).run(record=None)
 
 
 def test_describe_block_validates_signatures():
