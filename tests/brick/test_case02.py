@@ -81,12 +81,11 @@ def _history_indices(times: np.ndarray) -> np.ndarray:
     return indices
 
 
-def test_case02_plan_is_valid(simulation):
+def test_case02_validation_is_valid(simulation):
     sim, _, _ = simulation
-    plan = sim.plan()
-    assert plan.valid
-    assert plan.errors == ()
-    assert tuple(node.name for node in plan.blocks) == ("gravity", "rigid_body")
+    validation = sim.validate()
+    assert validation.valid
+    assert validation.errors == ()
 
 
 def test_case02_body_rates_match_nasa_reference(simulation):

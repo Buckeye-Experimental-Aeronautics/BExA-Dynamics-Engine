@@ -42,18 +42,9 @@ def test_falling_ball_matches_analytic_solution():
         name="falling_ball",
     )
 
-    plan = sim.plan()
-    assert plan.valid
-    assert plan.issues == ()
-    assert [(n.name, n.layer) for n in plan.blocks] == [
-        ("gravity", 0),
-        ("rigid_body", 1),
-    ]
-    assert [(e.source, e.target, e.signal) for e in plan.edges] == [
-        ("gravity", "rigid_body", "f_b"),
-        ("gravity", "rigid_body", "m_b"),
-    ]
-    assert plan.external == ("J_b", "gravity_accel", "mass")
+    validation = sim.validate()
+    assert validation.valid
+    assert validation.issues == ()
 
     final, history = sim.run(record=True)
     assert history.p_i.shape == (TICKS, 3)

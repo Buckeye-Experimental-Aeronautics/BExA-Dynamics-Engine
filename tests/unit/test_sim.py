@@ -45,19 +45,19 @@ def stub_rigid_body(v_b, w_b, f_b, m_b) -> StateDeriv:
 BRANCHING_BLOCKS = [atmosphere, aero_force, aero_moment, net_wrench, stub_rigid_body]
 
 
-def test_plan_builds_layers_and_edges():
-    plan = Sim(State, BRANCHING_BLOCKS, end=100, dt=0.01).plan()
+def test_resolved_graph_builds_layers_and_edges():
+    sim = Sim(State, BRANCHING_BLOCKS, end=100, dt=0.01)
+    graph = sim._resolve_graph(sim.params)
 
-    assert plan.valid
-    assert plan.issues == ()
-    assert [(n.name, n.layer) for n in plan.blocks] == [
+    assert graph.issues == ()
+    assert [(n.name, n.layer) for n in graph.blocks] == [
         ("atmosphere", 0),
         ("aero_force", 1),
         ("aero_moment", 1),
         ("net_wrench", 2),
         ("stub_rigid_body", 3),
     ]
-    assert [(e.source, e.target, e.signal) for e in plan.edges] == [
+    assert [(e.source, e.target, e.signal) for e in graph.edges] == [
         ("atmosphere", "aero_force", "rho"),
         ("atmosphere", "aero_moment", "rho"),
         ("aero_force", "net_wrench", "f_a"),
@@ -65,46 +65,48 @@ def test_plan_builds_layers_and_edges():
         ("net_wrench", "stub_rigid_body", "f_b"),
         ("net_wrench", "stub_rigid_body", "m_b"),
     ]
-    rigid_node = next(n for n in plan.blocks if n.name == "stub_rigid_body")
+    rigid_node = next(n for n in graph.blocks if n.name == "stub_rigid_body")
     assert rigid_node.outputs == ("dp_i", "dv_b", "dw_b", "de_bi")
     assert rigid_node.returns_record
-    assert plan.derivative_signals == ("dp_i", "dv_b", "dw_b", "de_bi")
+    assert graph.derivative_signals == ("dp_i", "dv_b", "dw_b", "de_bi")
 
 
-def test_plan_missing_signal():
+def test_validate_missing_signal():
     def lone(x) -> object:
         return x
 
-    plan = Sim(State, [lone]).plan()
-    assert not plan.valid
+    result = Sim(State, [lone]).validate()
+    assert not result.valid
     assert any(
         i.blocks == ("lone",) and i.signals == ("x",) and "no block produces it" in i.message
-        for i in plan.errors
+        for i in result.errors
     )
 
 
-def test_plan_cycle():
+def test_validate_cycle():
     def a(b) -> object:
         return b
 
     def b(a) -> object:
         return a
 
-    plan = Sim(State, [a, b]).plan()
-    assert not plan.valid
-    assert any("Cycle" in i.message for i in plan.errors)
-    assert all(n.layer == -1 for n in plan.blocks)
+    sim = Sim(State, [a, b])
+    result = sim.validate()
+    assert not result.valid
+    assert any("Cycle" in i.message for i in result.errors)
+    graph = sim._resolve_graph(sim.params)
+    assert all(n.layer == -1 for n in graph.blocks)
 
 
-def test_plan_rejects_state_updates_from_blocks():
+def test_validate_rejects_state_updates_from_blocks():
     def bad_writer(p_i) -> State:
         return State(p_i, p_i, p_i, p_i)
 
-    plan = Sim(State, [bad_writer]).plan()
-    assert not plan.valid
+    result = Sim(State, [bad_writer]).validate()
+    assert not result.valid
     assert any(
         i.signals == ("p_i",) and "State updates are owned by the RK4 solver" in i.message
-        for i in plan.errors
+        for i in result.errors
     )
 
 
@@ -118,7 +120,7 @@ def test_duplicate_block_names_raise():
     dup_alias.__name__ = "dup"
 
     with pytest.raises(ValueError):
-        Sim(State, [dup, dup_alias]).plan()
+        Sim(State, [dup, dup_alias]).validate()
 
 
 def test_describe_block_extracts_ports():
