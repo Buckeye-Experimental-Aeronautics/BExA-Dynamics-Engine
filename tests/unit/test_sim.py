@@ -188,6 +188,35 @@ def test_sim_requires_non_none_config():
         Sim(state, [dx], params={}, end=1, dt=0.1).run(record=None)
 
 
+def test_sim_configuration_is_read_only():
+    state = State(
+        p_i=jnp.zeros(3),
+        v_b=jnp.zeros(3),
+        w_b=jnp.zeros(3),
+        e_bi=jnp.array([1.0, 0.0, 0.0, 0.0]),
+    )
+    sim = Sim(state, BRANCHING_BLOCKS, params={}, end=100, dt=0.01)
+
+    for attribute in ("state", "blocks", "params", "end", "dt"):
+        with pytest.raises(AttributeError):
+            setattr(sim, attribute, None)
+
+
+def test_sim_state_validation_and_preflight_type_check():
+    state = State(
+        p_i=jnp.zeros(3),
+        v_b=jnp.zeros(3),
+        w_b=jnp.zeros(3),
+        e_bi=jnp.array([1.0, 0.0, 0.0, 0.0]),
+    )
+
+    with pytest.raises(TypeError, match="State instance"):
+        Sim(State, BRANCHING_BLOCKS, params={}, end=1, dt=0.01).run(record=False)
+
+    with pytest.raises(TypeError, match="NamedTuple"):
+        Sim("not a state", BRANCHING_BLOCKS, params={}, end=1, dt=0.01).validate()
+
+
 def test_describe_block_validates_signatures():
     class NotAFunction:
         pass

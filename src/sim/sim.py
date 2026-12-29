@@ -5,12 +5,53 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from numbers import Real
-from typing import Any, Callable, Iterable, Literal
+from typing import Any, Callable, Iterable, Literal, NamedTuple
+
+from jaxtyping import Array, Float
 
 from .blocks.spec import describe_block
-from .blocks.types import RENORMALIZE_STATE_FIELDS, derivative_field
 
-__all__ = ["Sim", "ValidationIssue", "ValidationResult"]
+__all__ = [
+    "Sim",
+    "State",
+    "StateDeriv",
+    "ValidationIssue",
+    "ValidationResult",
+    "Wrench",
+]
+
+DERIVATIVE_PREFIX = "d"
+RENORMALIZE_STATE_FIELDS = frozenset({"e_bi"})
+
+
+def derivative_field(field: str) -> str:
+    """Return the derivative signal name for a State field."""
+    return DERIVATIVE_PREFIX + field
+
+
+class State(NamedTuple):
+    """Persistent rigid-body state at the start of a tick."""
+
+    p_i: Float[Array, "3"]  # inertial position [p_n, p_e, p_d], m
+    v_b: Float[Array, "3"]  # body-frame velocity [u, v, w], m/s
+    w_b: Float[Array, "3"]  # body-frame angular velocity [p, q, r], rad/s
+    e_bi: Float[Array, "4"]  # scalar-first attitude quaternion [e0, ex, ey, ez]
+
+
+class StateDeriv(NamedTuple):
+    """Time derivatives of the fields in :class:`State`."""
+
+    dp_i: Float[Array, "3"]  # inertial velocity, m/s
+    dv_b: Float[Array, "3"]  # body-frame acceleration, m/s^2
+    dw_b: Float[Array, "3"]  # body-frame angular acceleration, rad/s^2
+    de_bi: Float[Array, "4"]  # attitude quaternion rate
+
+
+class Wrench(NamedTuple):
+    """Body-frame force and moment acting on the rigid body."""
+
+    f_b: Float[Array, "3"]  # force [fx, fy, fz], N
+    m_b: Float[Array, "3"]  # moment [L, M, N], N*m
 
 
 @dataclass(frozen=True)
@@ -88,7 +129,7 @@ def _state_schema(state: Any) -> tuple[str, ...]:
     ):
         return tuple(str(f) for f in state_type._fields)
     raise TypeError(
-        "state must be a NamedTuple type or instance (for example sim.blocks.State)"
+        "state must be a NamedTuple type or instance (for example sim.State)"
     )
 
 
@@ -308,12 +349,32 @@ class Sim:
         ):
             raise ValueError(f"Simulation dt must be positive, got {dt!r}")
 
-        self.state = state
-        self.blocks = tuple(blocks)
-        self.params = dict(params)
-        self.end = end
-        self.dt = dt
+        self._state = state
+        self._blocks = tuple(blocks)
+        self._params = dict(params)
+        self._end = end
+        self._dt = dt
         self._compiled: dict[Any, Any] = {}
+
+    @property
+    def state(self) -> Any:
+        return self._state
+
+    @property
+    def blocks(self) -> tuple[Any, ...]:
+        return self._blocks
+
+    @property
+    def params(self) -> dict[str, Any]:
+        return self._params
+
+    @property
+    def end(self) -> int:
+        return self._end
+
+    @property
+    def dt(self) -> float:
+        return self._dt
 
     def _resolve_graph(self, params: Mapping[str, Any]) -> _ResolvedGraph:
         return _resolve_graph(
@@ -347,27 +408,13 @@ class Sim:
                 "with the type for preflight inspection."
             )
 
-        state_cls = type(self.state)
-        if not (
-            isinstance(state_cls, type)
-            and issubclass(state_cls, tuple)
-            and hasattr(state_cls, "_fields")
-        ):
-            raise TypeError(
-                "run() requires a NamedTuple State instance (for example sim.blocks.State)."
-            )
-
         graph = self._resolve_graph(self.params)
         validation = ValidationResult(issues=graph.issues)
         if not validation.valid:
             messages = "\n".join(issue.message for issue in validation.errors)
             raise ValueError(f"Cannot run invalid simulation graph:\n{messages}")
 
-        if not isinstance(self.end, int) or isinstance(self.end, bool) or self.end < 0:
-            raise ValueError(f"Simulation end must be a non-negative integer, got {self.end!r}")
-        if self.dt is None or self.dt <= 0:
-            raise ValueError(f"Simulation dt must be positive, got {self.dt!r}")
-
+        state_cls = type(self.state)
         import jax.numpy as jnp
 
         initial_dict = {

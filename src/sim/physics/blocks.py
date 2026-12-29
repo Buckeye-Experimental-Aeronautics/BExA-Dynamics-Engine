@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import jax.numpy as jnp
 
-from ..blocks import StateDeriv, Wrench
+from ..sim import StateDeriv, Wrench
 from .quaternion import quat_to_dcm
 
 __all__ = ["gravity", "rigid_body"]
