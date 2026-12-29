@@ -16,7 +16,7 @@ import numpy as np
 import pytest
 
 from sim import Sim
-from sim.physics import gravity, rigid_body
+from sim.physics import euler_to_quat, gravity, quat_mul, rigid_body
 
 from model import (
     GRAVITY_ACCEL,
@@ -59,34 +59,6 @@ def _load_reference():
         ]
     )
     return times, body_rates, euler
-
-
-def _quat_from_euler_321(yaw: float, pitch: float, roll: float) -> np.ndarray:
-    y, p, r = np.deg2rad([yaw, pitch, roll]) / 2.0
-    cy, sy = np.cos(y), np.sin(y)
-    cp, sp = np.cos(p), np.sin(p)
-    cr, sr = np.cos(r), np.sin(r)
-    return np.array(
-        [
-            cr * cp * cy + sr * sp * sy,
-            sr * cp * cy - cr * sp * sy,
-            cr * sp * cy + sr * cp * sy,
-            cr * cp * sy - sr * sp * cy,
-        ]
-    )
-
-
-def _quat_mul(a: np.ndarray, b: np.ndarray) -> np.ndarray:
-    a0, ax, ay, az = a
-    b0, bx, by, bz = b
-    return np.array(
-        [
-            a0 * b0 - ax * bx - ay * by - az * bz,
-            a0 * bx + ax * b0 + ay * bz - az * by,
-            a0 * by - ax * bz + ay * b0 + az * bx,
-            a0 * bz + ax * by - ay * bx + az * b0,
-        ]
-    )
 
 
 @pytest.fixture(scope="module")
@@ -148,10 +120,11 @@ def test_case02_attitude_matches_nasa_reference(simulation):
         # NASA's Euler angles are body-relative-to-NED. In the flat-Earth
         # harness, the inertial frame is fixed at t=0; NED rotates about the
         # north axis at Earth's rate relative to that frame.
-        q_ned = _quat_from_euler_321(*euler)
-        half_angle = 0.5 * EARTH_ROTATION_RATE * time
-        q_earth = np.array([np.cos(half_angle), np.sin(half_angle), 0.0, 0.0])
-        expected_quat = _quat_mul(q_earth, q_ned)
+        q_ned = np.asarray(euler_to_quat(*np.deg2rad(euler)))
+        q_earth = np.asarray(
+            euler_to_quat(0.0, 0.0, EARTH_ROTATION_RATE * time)
+        )
+        expected_quat = np.asarray(quat_mul(q_earth, q_ned))
 
         dot = np.clip(abs(np.dot(expected_quat, actual_quat)), 0.0, 1.0)
         errors_deg.append(np.rad2deg(2.0 * np.arccos(dot)))

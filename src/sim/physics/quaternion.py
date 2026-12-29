@@ -15,5 +15,35 @@ def quat_to_dcm(e: Float[Array, "4"]) -> Float[Array, "3 3"]:
     ], axis=-2)
 
 
+def quat_mul(a: Float[Array, "4"], b: Float[Array, "4"]) -> Float[Array, "4"]:
+    """Hamilton product of two scalar-first quaternions."""
+    a0, ax, ay, az = a[0], a[1], a[2], a[3]
+    b0, bx, by, bz = b[0], b[1], b[2], b[3]
+    return jnp.stack([
+        a0*b0 - ax*bx - ay*by - az*bz,
+        a0*bx + ax*b0 + ay*bz - az*by,
+        a0*by - ax*bz + ay*b0 + az*bx,
+        a0*bz + ax*by - ay*bx + az*b0,
+    ])
+
+
+def euler_to_quat(
+    yaw: Float[Array, ""],
+    pitch: Float[Array, ""],
+    roll: Float[Array, ""],
+) -> Float[Array, "4"]:
+    """Convert 3-2-1 (yaw-pitch-roll) Euler angles in radians to a quaternion."""
+    y, p, r = 0.5 * yaw, 0.5 * pitch, 0.5 * roll
+    cy, sy = jnp.cos(y), jnp.sin(y)
+    cp, sp = jnp.cos(p), jnp.sin(p)
+    cr, sr = jnp.cos(r), jnp.sin(r)
+    return jnp.stack([
+        cr*cp*cy + sr*sp*sy,
+        sr*cp*cy - cr*sp*sy,
+        cr*sp*cy + sr*cp*sy,
+        cr*cp*sy - sr*sp*cy,
+    ])
+
+
 def normalize(e: Float[Array, "4"]) -> Float[Array, "4"]:
     return e / jnp.linalg.norm(e, axis=-1, keepdims=True)
