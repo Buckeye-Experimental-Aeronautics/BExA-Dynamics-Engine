@@ -308,28 +308,22 @@ class Sim:
             external=params.keys(),
         )
 
-    def validate(
-        self,
-        *,
-        params: Mapping[str, Any] | None = None,
-    ) -> ValidationResult:
+    def validate(self) -> ValidationResult:
         """Resolve the dependency graph and return preflight validation issues."""
-        active_params = self.params if params is None else dict(params)
-        graph = self._resolve_graph(active_params)
+        graph = self._resolve_graph(self.params)
         return ValidationResult(issues=graph.issues)
 
     def run(
         self,
         *,
-        params: Mapping[str, Any] | None = None,
         record: bool = False,
     ):
         """Advance the simulation with RK4 and return the final State.
 
-        Parameters are passed as traced JAX inputs and may be overridden per
-        call. ``params`` defaults to the mapping provided to ``Sim``. With
-        ``record=True``, returns ``(final_state, history)`` where history is a
-        State-shaped NamedTuple with one leading entry per completed tick.
+        Parameters are taken from the mapping provided to ``Sim`` and passed
+        as traced JAX inputs. With ``record=True``, returns
+        ``(final_state, history)`` where history is a State-shaped NamedTuple
+        with one leading entry per completed tick.
         """
         if isinstance(self.state, type):
             raise TypeError(
@@ -347,8 +341,7 @@ class Sim:
                 "run() requires a NamedTuple State instance (for example sim.blocks.State)."
             )
 
-        active_params = self.params if params is None else dict(params)
-        graph = self._resolve_graph(active_params)
+        graph = self._resolve_graph(self.params)
         validation = ValidationResult(issues=graph.issues)
         if not validation.valid:
             messages = "\n".join(issue.message for issue in validation.errors)
@@ -367,7 +360,7 @@ class Sim:
         }
         jax_params = {
             name: jnp.asarray(value)
-            for name, value in active_params.items()
+            for name, value in self.params.items()
         }
 
         compiled = self._get_compiled(graph, record=record)

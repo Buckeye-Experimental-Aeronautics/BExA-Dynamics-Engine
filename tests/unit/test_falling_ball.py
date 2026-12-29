@@ -74,6 +74,14 @@ def test_falling_ball_matches_analytic_solution():
     # Gravity force and rigid-body inertia both scale with mass, so the
     # acceleration (and therefore the trajectory) must be mass-independent.
     heavy_params = {**params, "mass": jnp.array(2.5)}
-    final_heavy = sim.run(params=heavy_params)
+    heavy_sim = Sim(
+        state0,
+        [gravity, rigid_body],
+        params=heavy_params,
+        end=TICKS,
+        dt=DT,
+        name="falling_ball_heavy",
+    )
+    final_heavy = heavy_sim.run()
     assert jnp.allclose(final_heavy.p_i, final.p_i, rtol=RTOL, atol=ATOL)
     assert jnp.allclose(final_heavy.v_b, final.v_b, rtol=RTOL, atol=ATOL)
